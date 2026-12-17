@@ -464,22 +464,24 @@ impl DockerEngine {
         if image.is_empty() {
             return Err(DockerError::MissingImageIdentity(image.to_owned()));
         }
+        // Docker Engine's POST /images/create pulls *all* tags when neither fromImage nor tag specifies one.
+        let image = normalize_pull_image(image);
         let options = CreateImageOptions {
-            from_image: Some(image.to_owned()),
+            from_image: Some(image.clone()),
             ..Default::default()
         };
-        let credentials = crate::registry::credentials_for_image(image)?;
+        let credentials = crate::registry::credentials_for_image(&image)?;
         let mut stream = self.client.create_image(Some(options), None, credentials);
         while let Some(result) = stream.next().await {
             result?;
         }
-        let inspected = self.client.inspect_image(image).await?;
+        let inspected = self.client.inspect_image(&image).await?;
         let value = serde_json::to_value(inspected)?;
         let identity = value
             .get("Id")
             .and_then(|id| id.as_str())
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| DockerError::MissingImageIdentity(image.to_owned()))?;
+            .ok_or_else(|| DockerError::MissingImageIdentity(image))?;
         Ok(identity.to_owned())
     }
 
@@ -1403,5 +1405,43 @@ mod tests {
         let rec_host = RecreationConfig::from_inspect(&host_net, "example/dns:v2").unwrap();
         assert!(rec_host.config.networking_config.is_none());
         assert!(rec_host.extra_networks.is_empty());
+    }
+
+    #[test]
+    fn normalize_pull_image_defaults_untagged_references_to_latest() {
+        assert_eq!(
+            normalize_pull_image("ghcr.io/maelmoreau21/jellytrack"),
+            "ghcr.io/maelmoreau21/jellytrack:latest"
+        );
+        assert_eq!(normalize_pull_image("nginx"), "nginx:latest");
+        assert_eq!(
+            normalize_pull_image("localhost:5000/team/api"),
+            "localhost:5000/team/api:latest"
+        );
+        assert_eq!(
+            normalize_pull_image("ghcr.io/maelmoreau21/jellytrack:unstable"),
+            "ghcr.io/maelmoreau21/jellytrack:unstable"
+        );
+        assert_eq!(
+            normalize_pull_image("localhost:5000/team/api:v2"),
+            "localhost:5000/team/api:v2"
+        );
+        assert_eq!(
+            normalize_pull_image("ghcr.io/maelmoreau21/jellytrack@sha256:abcdef"),
+            "ghcr.io/maelmoreau21/jellytrack@sha256:abcdef"
+        );
+    }
+}
+
+/// Ensure untagged image references default to `:latest` so Docker Engine does not pull all tags.
+fn normalize_pull_image(image: &str) -> String {
+    if image.contains('@') {
+        return image.to_owned();
+    }
+    let last_segment = image.rsplit('/').next().unwrap_or(image);
+    if last_segment.contains(':') {
+        image.to_owned()
+    } else {
+        format!("{image}:latest")
     }
 }
