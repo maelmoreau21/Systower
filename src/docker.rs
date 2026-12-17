@@ -1266,6 +1266,19 @@ fn transition(
     Ok(())
 }
 
+/// Ensure untagged image references default to `:latest` so Docker Engine does not pull all tags.
+fn normalize_pull_image(image: &str) -> String {
+    if image.contains('@') {
+        return image.to_owned();
+    }
+    let last_segment = image.rsplit('/').next().unwrap_or(image);
+    if last_segment.contains(':') {
+        image.to_owned()
+    } else {
+        format!("{image}:latest")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1430,18 +1443,5 @@ mod tests {
             normalize_pull_image("ghcr.io/maelmoreau21/jellytrack@sha256:abcdef"),
             "ghcr.io/maelmoreau21/jellytrack@sha256:abcdef"
         );
-    }
-}
-
-/// Ensure untagged image references default to `:latest` so Docker Engine does not pull all tags.
-fn normalize_pull_image(image: &str) -> String {
-    if image.contains('@') {
-        return image.to_owned();
-    }
-    let last_segment = image.rsplit('/').next().unwrap_or(image);
-    if last_segment.contains(':') {
-        image.to_owned()
-    } else {
-        format!("{image}:latest")
     }
 }
